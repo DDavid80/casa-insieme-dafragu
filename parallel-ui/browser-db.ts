@@ -9,7 +9,7 @@ const quote = (s: string) => '"' + s.replaceAll('"','""') + '"';
 class Statement {
   constructor(public sql: string, public params: any[] = []) {}
   bind(...params: any[]) {return new Statement(this.sql, params);}
-  execute() {const stmt=sqlite.prepare(this.sql);try {stmt.bind(this.params.map(x=>typeof x==='boolean'?Number(x):x??null));const rows:any[]=[];const raw:any[]=[];while(stmt.step()){rows.push(stmt.getAsObject());raw.push(stmt.get());}return {results:rows,raw,success:true,meta:{changes:sqlite.getRowsModified()}};} finally {stmt.free();}}
+  execute() {const stmt=sqlite.prepare(this.sql);try {stmt.bind(this.params.map(x=>typeof x==='boolean'?Number(x):x??null));const rows:any[]=[];const raw:any[]=[];while(stmt.step()){rows.push(stmt.getAsObject());raw.push(stmt.get());}return {results:rows,raw,success:true,meta:{changes:sqlite.getRowsModified(),last_row_id:sqlite.exec("SELECT last_insert_rowid() AS id")[0]?.values?.[0]?.[0] ?? 0}};} finally {stmt.free();}}
   async all(){return this.execute();}
   async raw(){return this.execute().raw;}
   async run(){return this.execute();}

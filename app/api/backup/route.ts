@@ -1,4 +1,5 @@
 import { getDb } from "../../../db";
+import { ensureGoalPlans } from "../../../db/goal-plans";
 import {
   balanceAdjustments,
   insurancePlans,
@@ -11,6 +12,7 @@ import {
   debts,
   duplicateAcknowledgements,
   goalContributions,
+  goalPlans,
   goals,
   houseDecisions,
   movements,
@@ -49,6 +51,7 @@ const tables = {
   budgets,
   goals,
   goalContributions,
+  goalPlans,
   chatMessages,
   deadlines,
   houseDecisions,
@@ -77,6 +80,7 @@ const insertOrder: (keyof typeof tables)[] = [
   "budgets",
   "goals",
   "goalContributions",
+  "goalPlans",
   "chatMessages",
   "houseDecisions",
   "trips",
@@ -89,6 +93,7 @@ export async function GET(request: Request) {
   if (denied) return denied;
   try {
     const db = await getDb();
+    await ensureGoalPlans(db);
     const data = Object.fromEntries(
       await Promise.all(
         Object.entries(tables).map(async ([name, table]) => [
@@ -133,6 +138,7 @@ export async function POST(request: Request) {
         { status: 400 },
       );
     const db = await getDb();
+    await ensureGoalPlans(db);
     const client = db.$client;
     let restoreContext = "inizializzazione";
     const rows = (name: keyof typeof tables) =>
@@ -154,6 +160,7 @@ export async function POST(request: Request) {
       personalPlans,
       scheduledMovements,
       goalContributions,
+      goalPlans,
       goals,
       utilityBills,
       commonAccountTransactions,

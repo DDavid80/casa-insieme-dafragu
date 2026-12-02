@@ -8,9 +8,11 @@ async function prepareWrite(){await reload();await loadDatabase(rawData);}
 async function persist(before:Record<string,any[]>,after:Record<string,any[]>){
  // Update only records affected by the original Sites operation; never restore or replace the whole archive.
  for(const [collection,rows] of Object.entries(after)){
-  const old=new Map((before[collection]||[]).map(r=>[String(r.id),r]));
-  const current=new Map(rows.map(r=>[String(r.id),r]));
-  for(const row of rows){const prev=old.get(String(row.id));if(!prev||JSON.stringify(prev)!==JSON.stringify(row))await remote({action:'records:put',collection,record:row});}
+  // Goal plans are keyed by goalId in SQLite; give the Sheet the same stable ID.
+  const normalize=(r:any)=>collection==='goalPlans'?{...r,id:r.goalId}:r;
+  const old=new Map((before[collection]||[]).map(r=>{const x=normalize(r);return [String(x.id),x]}));
+  const current=new Map(rows.map(r=>{const x=normalize(r);return [String(x.id),x]}));
+  for(const row of rows){const x=normalize(row),prev=old.get(String(x.id));if(!prev||JSON.stringify(prev)!==JSON.stringify(x))await remote({action:'records:put',collection,record:x});}
   for(const [id] of old)if(!current.has(id))await remote({action:'records:delete',collection,id});
  }
 }

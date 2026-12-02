@@ -1,5 +1,7 @@
 "use client";
 
+import { GoalPlanner } from "./goal-planner";
+
 import {
   FormEvent,
   ReactNode,
@@ -89,6 +91,7 @@ type Goal = {
   photoKey?: string | null;
 };
 type GoalContribution = {
+  sourceMovementId?: number | null;
   id: number;
   goalId: number;
   source: string;
@@ -310,7 +313,10 @@ export default function Home() {
     CommonAccount | "Tutti"
   >("Tutti");
   const [newAccountOpen, setNewAccountOpen] = useState(false);
+  const planningSubmitLock = useRef(false);
+  const [planningSaving, setPlanningSaving] = useState(false);
   const [goalModalOpen, setGoalModalOpen] = useState(false);
+  const [editingContribution, setEditingContribution] = useState<GoalContribution | null>(null);
   const [editingGoal, setEditingGoal] = useState<Goal | null>(null);
   const [contributionGoal, setContributionGoal] = useState<Goal | null>(null);
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
@@ -1547,11 +1553,23 @@ export default function Home() {
     setEditingBudget(null);
   }
 
+  async function updateContribution(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault(); if (!editingContribution) return;
+    const form=new FormData(event.currentTarget);
+    const response=await fetch("/api/planning",{method:"PATCH",headers:{"content-type":"application/json"},body:JSON.stringify({action:"contribution",id:editingContribution.id,source:String(form.get("source")),amount:Number(form.get("amount")),date:String(form.get("date"))})});
+    const data=await response.json();
+    if (!response.ok || !data.item) { setSyncState("error"); return; }
+    setContributions(items=>items.map(item=>item.id===editingContribution.id?data.item:item));
+    setEditingContribution(null);
+  }
+
   async function createPlanning(
-    action: "budget" | "goal" | "contribution" | "deadline",
+    action: "budget" | "goal" | "contribution" | "contribution-with-movement" | "deadline",
     event: FormEvent<HTMLFormElement>,
   ) {
     event.preventDefault();
+    if (planningSubmitLock.current) return;
+    planningSubmitLock.current = true; setPlanningSaving(true);
     const form = new FormData(event.currentTarget);
     const goalPhoto = form.get("photo");
     const payload = Object.fromEntries(form.entries()) as Record<
@@ -1597,7 +1615,7 @@ export default function Home() {
           ),
         );
       }
-      if (action === "contribution")
+      if (action === "contribution" || action === "contribution-with-movement")
         setContributions((current) => [
           data.item as GoalContribution,
           ...current,
@@ -1612,9 +1630,10 @@ export default function Home() {
       setGoalModalOpen(false);
       setContributionGoal(null);
       setDeadlineModalOpen(false);
+      if (action === "contribution-with-movement") window.location.reload();
     } catch {
       setSyncState("error");
-    }
+    } finally { planningSubmitLock.current = false; setPlanningSaving(false); }
   }
 
   async function deletePlanning(
@@ -2359,6 +2378,14 @@ export default function Home() {
           <GoalsView
             goals={goals}
             contributions={accountedContributions}
+            accounts={commonAccounts}
+            onEditContribution={(item) => {
+              if (!item.sourceMovementId) { setEditingContribution(item); return; }
+              const movement = movements.find(m => m.id === item.sourceMovementId);
+              if (!movement) { setSyncState("error"); return; }
+              if (movement.transferId) { const transaction=commonTransactions.find(t=>t.sourceMovementId===movement.id); if (transaction) setEditingCommon(transaction); else setSyncState("error"); }
+              else setEditingMovement(movement);
+            }}
             onAdd={() => setGoalModalOpen(true)}
             onEdit={setEditingGoal}
             onContribute={setContributionGoal}
@@ -3800,6 +3827,13 @@ export default function Home() {
                 required
               />
             </label>
+            <fieldset><legend>Tipo di obiettivo</legend>
+              <label><input type="radio" name="goalMode" value="single" defaultChecked /> Singolo</label>
+              <label><input type="radio" name="goalMode" value="shared" /> Comune</label>
+            </fieldset>
+            <label>Per l’obiettivo singolo: di chi è?
+              <select name="goalOwner" defaultValue="Davide"><option>Davide</option><option>Francesca</option></select>
+            </label>
             <label>
               Foto facoltativa
               <input
@@ -3844,22 +3878,35 @@ export default function Home() {
         </Modal>
       )}
 
+      {editingContribution && <Modal title="Modifica quota" onClose={() => setEditingContribution(null)}>
+        <form onSubmit={updateContribution}>
+          <label>Da quale conto o persona<input name="source" defaultValue={editingContribution.source} required /></label>
+          <label>Quota (€)<input name="amount" type="number" step="0.01" min="0.01" defaultValue={editingContribution.amount} required /></label>
+          <label>Data<input name="date" type="date" defaultValue={editingContribution.date} required /></label>
+          <button className="primary-btn full">Salva quota</button>
+        </form>
+      </Modal>}
+
       {contributionGoal && (
         <Modal
           title={`Versamento · ${contributionGoal.name}`}
           onClose={() => setContributionGoal(null)}
         >
-          <form onSubmit={(event) => createPlanning("contribution", event)}>
+          <form onSubmit={(event) => createPlanning("contribution-with-movement", event)}>
+            <p>Registrando la quota aggiorni i movimenti e i saldi dei conti selezionati.</p>
             <input type="hidden" name="goalId" value={contributionGoal.id} />
             <label>
               Da quale conto / persona
               <select name="source" defaultValue={commonAccounts[0]}>
                 <option>Davide</option>
                 <option>Francesca</option>
-                {commonAccounts.map((account) => (
+                {commonAccounts.filter((account) => account !== "Ticket Satispay").map((account) => (
                   <option key={account}>{account}</option>
                 ))}
               </select>
+            </label>
+            <label>Conto di destinazione (facoltativo)
+              <select name="destination" defaultValue=""><option value="">Nessuno</option>{commonAccounts.filter((account) => account !== "Ticket Satispay").map((account) => <option key={account}>{account}</option>)}</select>
             </label>
             <div className="form-row">
               <label>
@@ -3882,7 +3929,7 @@ export default function Home() {
                 />
               </label>
             </div>
-            <button className="primary-btn full">Aggiungi quota</button>
+            <button className="primary-btn full" disabled={planningSaving}>{planningSaving ? "Salvataggio…" : "Aggiungi quota"}</button>
           </form>
         </Modal>
       )}
@@ -4703,6 +4750,8 @@ function BudgetView({
 function GoalsView({
   goals,
   contributions,
+  accounts,
+  onEditContribution,
   onAdd,
   onEdit,
   onContribute,
@@ -4710,6 +4759,8 @@ function GoalsView({
 }: {
   goals: Goal[];
   contributions: GoalContribution[];
+  accounts: string[];
+  onEditContribution: (item: GoalContribution) => void;
   onAdd: () => void;
   onEdit: (goal: Goal) => void;
   onContribute: (goal: Goal) => void;
@@ -4767,6 +4818,7 @@ function GoalsView({
                 <span className="row-actions goal-delete">
                   <button
                     className="collapse-card-btn"
+                    aria-expanded={!collapsedGoals.has(goal.id)}
                     onClick={() =>
                       setCollapsedGoals((current) => {
                         const next = new Set(current);
@@ -4781,21 +4833,21 @@ function GoalsView({
                         : "Richiudi obiettivo"
                     }
                   >
-                    {collapsedGoals.has(goal.id) ? "▾" : "▴"}
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={collapsedGoals.has(goal.id) ? "m6 9 6 6 6-6" : "m6 15 6-6 6 6"}/></svg>
                   </button>
                   <button
-                    className="delete-btn"
+                    className="delete-btn goal-icon-btn"
                     onClick={() => onEdit(goal)}
                     aria-label="Modifica obiettivo"
                   >
-                    ✎
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg>
                   </button>
                   <button
-                    className="delete-btn"
+                    className="delete-btn goal-icon-btn"
                     onClick={() => onDelete(goal.id)}
                     aria-label="Elimina obiettivo"
                   >
-                    🗑️
+                    <svg aria-hidden="true" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round"><path d="M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5"/></svg>
                   </button>
                 </span>
                 {goal.photoKey ? (
@@ -4805,23 +4857,26 @@ function GoalsView({
                     alt=""
                   />
                 ) : (
-                  <span>◎</span>
+                  <span className="goal-icon" aria-hidden="true"><svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/></svg></span>
                 )}
                 <h3>{goal.name}</h3>
                 <strong>
                   {euro.format(paid)}{" "}
                   <small>di {euro.format(goal.target)}</small>
                 </strong>
-                <div className="mini-progress">
+                <div className="goal-progress-heading"><span>Progresso</span><strong>{percent}%</strong></div>
+                <div className="mini-progress" role="progressbar" aria-label={`Avanzamento ${goal.name}`} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}>
                   <span style={{ width: `${percent}%` }} />
                 </div>
-                <p>{percent}% raggiunto</p>
+                <p className="goal-remaining">{paid >= goal.target ? "Obiettivo raggiunto 🎉" : `Mancano ${euro.format(Math.max(0, goal.target - paid))}`}</p>
                 <button
-                  className="secondary-btn"
+                  className="secondary-btn goal-contribute"
                   onClick={() => onContribute(goal)}
                 >
                   Aggiungi quota
                 </button>
+                {contributions.filter(item => item.goalId === goal.id).length > 0 && <details><summary>Quote versate</summary>{contributions.filter(item => item.goalId === goal.id).map(item => <div key={item.id} className="goal-paid-row"><span>{item.date} · {item.source} · <strong>{euro.format(item.amount)}</strong></span><button type="button" className="secondary-btn" onClick={() => onEditContribution(item)}>Modifica</button></div>)}</details>}
+                <GoalPlanner goalId={goal.id} target={goal.target} paid={paid} contributions={contributions.filter(item => item.goalId === goal.id)} accounts={accounts} />
               </article>
             );
           })}

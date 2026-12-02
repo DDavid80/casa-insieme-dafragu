@@ -380,3 +380,11 @@ export const tripRepayments = sqliteTable("trip_repayments", {
     .notNull()
     .default(sql`CURRENT_TIMESTAMP`),
 });
+
+export const goalPlans = sqliteTable("goal_plans", {
+  goalId: integer("goal_id").primaryKey(),
+  source: text("source").notNull(),
+  destination: text("destination").notNull(),
+  entries: text("entries").notNull(),
+  updatedAt: text("updated_at").notNull(),
+});

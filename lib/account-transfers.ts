@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { getDb } from "../db";
-import { movements, commonAccountTransactions, settings } from "../db/schema";
+import { movements, commonAccountTransactions, settings, goalContributions } from "../db/schema";
 type Db = Awaited<ReturnType<typeof getDb>>;
 const category = "Trasferimento interno";
 async function validAccounts(db:Db, from:string, to:string) {
@@ -39,9 +39,12 @@ export async function updateAccountTransfer(db:Db,old:typeof commonAccountTransa
     writes.push(db.update(commonAccountTransactions).set({account:destination,amountCents:cents,date:p.date,description,category}).where(eq(commonAccountTransactions.id,t.id)));
     writes.push(db.update(movements).set({commonAccount:destination,amountCents:cents,date:p.date,description,category,person:"Comune",kind:t.direction}).where(eq(movements.id,t.sourceMovementId!)));
   }
+  for (const t of ts) if (t.sourceMovementId) writes.push(db.update(goalContributions).set({amountCents:cents,date:p.date}).where(eq(goalContributions.sourceMovementId,t.sourceMovementId)));
   await db.batch(writes as any);return result(db,old.transferId!);
 }
 export async function deleteAccountTransfer(db:Db,transferId:string) {
-  await db.batch([db.delete(commonAccountTransactions).where(eq(commonAccountTransactions.transferId,transferId)),db.delete(movements).where(eq(movements.transferId,transferId))]);
+  const ms=await db.select().from(movements).where(eq(movements.transferId,transferId));
+  const contributions=ms.map(m=>db.delete(goalContributions).where(eq(goalContributions.sourceMovementId,m.id)));
+  await db.batch([...contributions,db.delete(commonAccountTransactions).where(eq(commonAccountTransactions.transferId,transferId)),db.delete(movements).where(eq(movements.transferId,transferId))]);
   return Response.json({deletedTransferId:transferId});
 }
